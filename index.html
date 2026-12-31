@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#0f1115">
 <meta name="description" content="وسيلة - نموذج تجريبي لتطبيق طلب تاكسي في السويس">
 <title>وسيلة · تجربة أولى</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f1115'/%3E%3Ctext x='16' y='23' font-size='18' text-anchor='middle' fill='%23ffc629'%3E%D9%88%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap" rel="stylesheet">
@@ -90,13 +91,22 @@
   }
   .results button:last-child{border-bottom:0}
   .results small{display:block;color:var(--dim);font-size:11px;margin-top:2px}
-  .route{display:flex;gap:9px;align-items:flex-start}
-  .dotcol{display:flex;flex-direction:column;align-items:center;padding-top:5px}
+
+  /* حقول المسار (الانطلاق / الوصول) */
+  .fld{
+    display:flex;align-items:center;gap:9px;width:100%;text-align:right;
+    font-family:inherit;color:var(--txt);background:none;cursor:pointer;
+    border:1px solid transparent;border-radius:11px;padding:7px 8px;
+  }
+  .fld.on{border-color:#3d4a5c;background:#0e141b}
+  .fld .mark{flex:0 0 auto;display:flex;align-items:center;justify-content:center;width:18px}
+  .fld .ftxt{flex:1;min-width:0}
+  .fld b{display:block;font-size:11px;font-weight:600;color:var(--dim)}
+  .fld i{display:block;font-style:normal;font-size:13.5px;margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .fld i.empty{color:#63707f}
   .dot{width:9px;height:9px;border-radius:50%;background:var(--blue)}
-  .dash{width:2px;height:26px;background:repeating-linear-gradient(180deg,#3b4757 0 3px,transparent 3px 6px);margin:3px 0}
   .sq{width:9px;height:9px;border-radius:2px;background:var(--acc)}
-  .route .txt{flex:1;min-width:0}
-  .route .txt div{font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
   .pill{
     display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:600;
     padding:4px 9px;border-radius:999px;background:#24303c;color:#cfd8e3;
@@ -129,7 +139,7 @@
   .pin-req{
     width:30px;height:30px;border-radius:50% 50% 50% 6px;transform:rotate(45deg);
     background:var(--acc);border:2px solid #fff;box-shadow:0 3px 8px rgba(0,0,0,.45);
-    display:flex;align-items:center;justify-content:center;font-size:14px;
+    display:flex;align-items:center;justify-content:center;
   }
   .pin-req>span{transform:rotate(-45deg);line-height:0;display:flex}
   .pin-lbl{
@@ -168,6 +178,7 @@
    * ------------------------------------------------------------------ */
   var SUEZ = [29.9668, 32.5498];
   var LS_KEY = 'wasila_v1';
+  var TTL = 10 * 60 * 1000;              // صلاحية الطلب: 10 دقايق
   var TAB = sessionStorage.getItem('wasila_tab');
   if (!TAB) {
     TAB = 't' + Math.random().toString(36).slice(2, 8);
@@ -182,6 +193,7 @@
   };
   var egp = function (n) { return Math.round(n) + ' جنيه'; };
   var km = function (n) { return (Math.round(n * 10) / 10).toFixed(1) + ' كم'; };
+  var mins = function (ms) { return Math.max(0, Math.ceil(ms / 60000)); };
 
   function dist(a, b) {
     var R = 6371, rad = Math.PI / 180;
@@ -232,13 +244,14 @@
   var mode = 'rider';
   var myLoc = null;          // {lat,lng}
   var locState = 'waiting';  // waiting | ok | fallback
-  var dest = null;           // {lat,lng,label}
-  var destLabel = '';
-  var picking = false;       // الضغط على الخريطة يحدد الوجهة
+  var pickup = null;         // {lat,lng,label} — لو null يبقى موقع الـGPS
+  var drop = null;           // {lat,lng,label}
+  var activeField = 'drop';  // pickup | drop — الضغط على الخريطة/البحث بيحدد أنهي واحد
+  var search = { q: '', items: [], busy: false, note: '' };
   var driverName = sessionStorage.getItem('wasila_driver_name') || ('سواق ' + Math.floor(10 + Math.random() * 89));
   sessionStorage.setItem('wasila_driver_name', driverName);
   var hintClosed = localStorage.getItem('wasila_hint') === '1';
-  var searchBusy = false;
+  var fieldCache = {};   // قيم الحقول المكتوبة، عشان متتمسحش مع إعادة الرسم
 
   /* ------------------------------------------------------------------ *
    *  الخريطة
@@ -251,12 +264,15 @@
   L.control.zoom({ position: 'topright' }).addTo(map);
 
   var layerMe = L.layerGroup().addTo(map);
-  var layerDest = L.layerGroup().addTo(map);
+  var layerPick = L.layerGroup().addTo(map);
+  var layerDrop = L.layerGroup().addTo(map);
   var layerReqs = L.layerGroup().addTo(map);
   var layerCars = L.layerGroup().addTo(map);
-  var routeLine = null;
+  var draftLine = null;      // خط متقطع لمعاينة المشوار
+  var tripLine = null;       // الخط الأخضر للمشوار المتفق عليه
 
   var iconMe = L.divIcon({ className: '', html: '<div class="pin-me"></div>', iconSize: [16, 16], iconAnchor: [8, 8] });
+  var iconPick = L.divIcon({ className: '', html: '<div class="pin-me" style="background:#ffc629"></div>', iconSize: [16, 16], iconAnchor: [8, 8] });
   var iconDest = L.divIcon({ className: '', html: '<div class="pin-dest"></div>', iconSize: [14, 14], iconAnchor: [7, 7] });
   var SVG_PERSON = '<svg width="13" height="13" viewBox="0 0 24 24" fill="#151a21" aria-hidden="true">' +
     '<circle cx="12" cy="7.5" r="4.2"/><path d="M3.6 21c0-4.6 3.8-7.4 8.4-7.4s8.4 2.8 8.4 7.4z"/></svg>';
@@ -274,8 +290,7 @@
       cars.push({
         name: names[i],
         lat: SUEZ[0] + Math.cos(ang) * 0.011,
-        lng: SUEZ[1] + Math.sin(ang) * 0.013,
-        marker: null
+        lng: SUEZ[1] + Math.sin(ang) * 0.013
       });
     }
   })();
@@ -307,9 +322,7 @@
 
   map.on('click', function (e) {
     if (mode !== 'rider') return;
-    setDest({ lat: e.latlng.lat, lng: e.latlng.lng, label: 'موقع على الخريطة' });
-    picking = false;
-    reverseGeocode(dest);
+    setPoint(activeField, { lat: e.latlng.lat, lng: e.latlng.lng, label: 'موقع على الخريطة' }, true);
   });
 
   /* ------------------------------------------------------------------ *
@@ -342,60 +355,103 @@
     if (myLoc) L.marker([myLoc.lat, myLoc.lng], { icon: iconMe, interactive: false }).addTo(layerMe);
   }
 
+  /* نقطة الانطلاق الفعلية: اللي اختارها المستخدم، وإلا موقع الـGPS */
+  function pickupPoint() {
+    if (pickup) return pickup;
+    if (!myLoc) return null;
+    return { lat: myLoc.lat, lng: myLoc.lng, label: locState === 'fallback' ? 'وسط السويس (موقع تقريبي)' : 'موقعك الحالي' };
+  }
+
   /* ------------------------------------------------------------------ *
-   *  الوجهة والبحث
+   *  تحديد نقاط المسار
    * ------------------------------------------------------------------ */
-  function setDest(d) {
-    dest = d;
-    destLabel = d.label || 'موقع على الخريطة';
-    layerDest.clearLayers();
-    L.marker([d.lat, d.lng], { icon: iconDest, interactive: false }).addTo(layerDest);
-    drawRoute();
+  function setPoint(which, pt, geocode) {
+    if (which === 'pickup') {
+      pickup = pt;
+      layerPick.clearLayers();
+      L.marker([pt.lat, pt.lng], { icon: iconPick, interactive: false }).addTo(layerPick);
+    } else {
+      drop = pt;
+      layerDrop.clearLayers();
+      L.marker([pt.lat, pt.lng], { icon: iconDest, interactive: false }).addTo(layerDrop);
+    }
+    drawDraft();
+    render();
+    if (geocode) reverseGeocode(which, pt);
+  }
+
+  function resetPickup() {
+    pickup = null;
+    layerPick.clearLayers();
+    drawDraft();
     render();
   }
 
-  function clearDest() {
-    dest = null; destLabel = '';
-    layerDest.clearLayers();
-    if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
+  function clearDrop() {
+    drop = null;
+    layerDrop.clearLayers();
+    drawDraft();
     render();
   }
 
-  function drawRoute() {
-    if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
-    if (!myLoc || !dest) return;
-    routeLine = L.polyline([[myLoc.lat, myLoc.lng], [dest.lat, dest.lng]], {
+  function clearDraft() {
+    if (draftLine) { map.removeLayer(draftLine); draftLine = null; }
+  }
+
+  function drawDraft() {
+    clearDraft();
+    var a = pickupPoint(), b = drop;
+    if (!a || !b) return;
+    if (myRequest()) return;            // فيه طلب شغال، الخط المتقطع ملوش لازمة
+    draftLine = L.polyline([[a.lat, a.lng], [b.lat, b.lng]], {
       color: '#ffc629', weight: 4, opacity: 0.9, dashArray: '7 8', lineCap: 'round'
     }).addTo(map);
-    var sh = document.querySelector('.sheet');
-    var shH = sh ? sh.offsetHeight : 300;
-    map.fitBounds(routeLine.getBounds(), {
+    fitTrip(a, b);
+  }
+
+  function sheetHeight() {
+    var sh = $('.sheet');
+    return sh ? sh.offsetHeight : 300;
+  }
+
+  function fitTrip(a, b) {
+    var bounds = L.latLngBounds([[a.lat, a.lng], [b.lat, b.lng]]);
+    map.fitBounds(bounds, {
       paddingTopLeft: [45, 95],
-      paddingBottomRight: [45, shH + 25]
+      paddingBottomRight: [45, sheetHeight() + 25]
     });
   }
 
-  function reverseGeocode(d) {
-    if (!d) return;
+  function reverseGeocode(which, pt) {
     var url = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=' +
-      d.lat.toFixed(6) + '&lon=' + d.lng.toFixed(6) + '&accept-language=ar';
+      pt.lat.toFixed(6) + '&lon=' + pt.lng.toFixed(6) + '&accept-language=ar';
     fetch(url, { headers: { 'Accept': 'application/json' } })
       .then(function (r) { return r.json(); })
       .then(function (j) {
-        if (j && j.display_name && dest && Math.abs(dest.lat - d.lat) < 1e-9) {
-          var parts = j.display_name.split(',').slice(0, 3).join('، ');
-          destLabel = parts;
-          if (dest) dest.label = parts;
-          render();
-        }
+        if (!j || !j.display_name) return;
+        var cur = (which === 'pickup') ? pickup : drop;
+        if (!cur || Math.abs(cur.lat - pt.lat) > 1e-9 || Math.abs(cur.lng - pt.lng) > 1e-9) return;
+        cur.label = j.display_name.split(',').slice(0, 3).join('، ');
+        render();
       })
       .catch(function () {});
   }
 
-  function search(q) {
-    if (!q || q.trim().length < 2) return;
-    searchBusy = true;
-    renderResults('<div class="empty"><span class="spin"></span> بندور…</div>');
+  /* ------------------------------------------------------------------ *
+   *  البحث
+   * ------------------------------------------------------------------ */
+  function doSearch(q) {
+    if (!q || q.trim().length < 2) {
+      search.note = 'اكتب حرفين على الأقل.';
+      search.items = [];
+      render();
+      return;
+    }
+    search.q = q;
+    search.busy = true;
+    search.items = [];
+    search.note = '';
+    render();
     var base = 'https://nominatim.openstreetmap.org/search?format=jsonv2&accept-language=ar&limit=6&q=';
     var box = '&viewbox=32.15,30.25,32.95,29.65&bounded=1';
     fetch(base + encodeURIComponent(q) + box, { headers: { 'Accept': 'application/json' } })
@@ -408,46 +464,51 @@
         return j;
       })
       .then(function (j) {
-        searchBusy = false;
-        if (!j || !j.length) { renderResults('<div class="empty">مفيش نتايج. جرّب اسم تاني أو دوس على الخريطة.</div>'); return; }
-        window.__results = j;
-        var html = j.map(function (r, i) {
-          var t = (r.name || r.display_name.split(',')[0]);
-          var sub = r.display_name.split(',').slice(1, 3).join('، ');
-          return '<button data-act="pick" data-i="' + i + '">' + esc(t) +
-            '<small>' + esc(sub) + '</small></button>';
-        }).join('');
-        renderResults('<div class="results">' + html + '</div>');
+        search.busy = false;
+        if (!j || !j.length) { search.note = 'مفيش نتايج. جرّب اسم تاني أو دوس على الخريطة.'; render(); return; }
+        search.items = j.map(function (r) {
+          return {
+            lat: parseFloat(r.lat), lng: parseFloat(r.lon),
+            name: r.name || r.display_name.split(',')[0],
+            sub: r.display_name.split(',').slice(1, 3).join('، ')
+          };
+        });
+        render();
       })
       .catch(function () {
-        searchBusy = false;
-        renderResults('<div class="empty">مشكلة في البحث. جرّب تاني أو دوس على الخريطة.</div>');
+        search.busy = false;
+        search.note = 'مشكلة في البحث. جرّب تاني أو دوس على الخريطة.';
+        render();
       });
-  }
-
-  function renderResults(html) {
-    var box = $('#results');
-    if (box) box.innerHTML = html;
   }
 
   /* ------------------------------------------------------------------ *
    *  الطلبات
    * ------------------------------------------------------------------ */
+  function isLive(r) {
+    return r.status === 'pending' && (Date.now() - r.ts) < TTL;
+  }
+
   function myRequest() {
     var list = Object.keys(state.reqs).map(function (k) { return state.reqs[k]; })
-      .filter(function (r) { return r.riderTab === TAB && r.status !== 'cancelled'; })
+      .filter(function (r) { return r.riderTab === TAB && r.status !== 'cancelled' && r.status !== 'done'; })
       .sort(function (a, b) { return b.ts - a.ts; });
     return list[0] || null;
   }
 
+  function myTripAsDriver() {
+    return acceptedReqs().filter(function (r) { return r.accepted && r.accepted.tabId === TAB; })[0] || null;
+  }
+
   function createRequest() {
-    if (!myLoc || !dest) return;
-    var d = dist(myLoc, dest);
+    var from = pickupPoint();
+    if (!from || !drop) return;
+    var d = dist(from, drop);
     var id = 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
     state.reqs[id] = {
       id: id, ts: Date.now(), riderTab: TAB,
-      from: { lat: myLoc.lat, lng: myLoc.lng, label: locState === 'fallback' ? 'وسط السويس (موقع تقريبي)' : 'موقعك الحالي' },
-      to: { lat: dest.lat, lng: dest.lng, label: destLabel || 'موقع على الخريطة' },
+      from: { lat: from.lat, lng: from.lng, label: from.label },
+      to: { lat: drop.lat, lng: drop.lng, label: drop.label },
       km: d, suggested: suggestPrice(d),
       status: 'pending', offers: {}, accepted: null
     };
@@ -455,10 +516,9 @@
     render();
 
     // عرض محاكاة بعد 9 ثواني لو مفيش سواق حقيقي رد
-    var rid = id;
     setTimeout(function () {
-      var r = state.reqs[rid];
-      if (!r || r.status !== 'pending') return;
+      var r = state.reqs[id];
+      if (!r || !isLive(r)) return;
       if (Object.keys(r.offers).length > 0) return;
       r.offers['sim'] = { price: r.suggested + 10, name: 'مصطفى (محاكاة)', ts: Date.now(), sim: true };
       persist();
@@ -475,7 +535,8 @@
 
   function sendOffer(id, price) {
     var r = state.reqs[id];
-    if (!r || r.status !== 'pending') return;
+    if (!r || !isLive(r)) return;
+    if (myTripAsDriver()) return;              // عنده مشوار شغال
     r.offers[TAB] = { price: Math.round(price), name: driverName, ts: Date.now() };
     persist();
     render();
@@ -483,7 +544,7 @@
 
   function acceptOffer(id, driverTab) {
     var r = state.reqs[id];
-    if (!r || !r.offers[driverTab]) return;
+    if (!r || !r.offers[driverTab] || !isLive(r)) return;
     var o = r.offers[driverTab];
     r.accepted = { tabId: driverTab, price: o.price, name: o.name };
     r.status = 'accepted';
@@ -493,8 +554,19 @@
 
   function finishTrip(id) {
     if (!state.reqs[id]) return;
-    state.reqs[id].status = 'cancelled';
+    state.reqs[id].status = 'done';
     persist();
+    render();
+  }
+
+  /* انتهاء صلاحية الطلبات القديمة */
+  function sweep() {
+    var changed = false;
+    Object.keys(state.reqs).forEach(function (k) {
+      var r = state.reqs[k];
+      if (r.status === 'pending' && !isLive(r)) { r.status = 'expired'; changed = true; }
+    });
+    if (changed) persist();
     render();
   }
 
@@ -502,17 +574,48 @@
    *  الرسم
    * ------------------------------------------------------------------ */
   function render() {
+    // نحافظ على اللي بيكتبه المستخدم قبل ما نعيد رسم الشاشة
+    var a = document.activeElement;
+    var keep = null;
+    if (a && a.id && a.tagName === 'INPUT') {
+      keep = { id: a.id, value: a.value };
+      try { keep.s = a.selectionStart; keep.e = a.selectionEnd; } catch (e) {}
+    }
+
     drawMe();
     drawRequestPins();
     drawTripLine();
+    if (mode === 'rider') drawDraft(); else clearDraft();
+
     var body = $('#sheetBody');
     if (!body) return;
     body.innerHTML = (mode === 'rider') ? riderHTML() : driverHTML();
+
+    // رجّع أي حاجة المستخدم كتبها في الحقول
+    var inputs = body.querySelectorAll('input[id]');
+    var seen = {};
+    [].forEach.call(inputs, function (inp) {
+      seen[inp.id] = 1;
+      if (Object.prototype.hasOwnProperty.call(fieldCache, inp.id)) inp.value = fieldCache[inp.id];
+    });
+    Object.keys(fieldCache).forEach(function (k) {
+      if (k.indexOf('p-') === 0 && !state.reqs[k.slice(2)]) delete fieldCache[k];
+    });
+    var qEl = $('#q');
+    if (qEl) qEl.value = search.q;
+
+    if (keep) {
+      var el = document.getElementById(keep.id);
+      if (el) {
+        el.value = keep.value;
+        try { el.focus(); el.setSelectionRange(keep.s, keep.e); } catch (e) {}
+      }
+    }
   }
 
   function pendingReqs() {
     return Object.keys(state.reqs).map(function (k) { return state.reqs[k]; })
-      .filter(function (r) { return r.status === 'pending'; })
+      .filter(isLive)
       .sort(function (a, b) { return b.ts - a.ts; });
   }
 
@@ -532,18 +635,14 @@
   }
 
   function drawTripLine() {
+    if (tripLine) { map.removeLayer(tripLine); tripLine = null; }
     var act = acceptedReqs().filter(function (r) {
       return r.riderTab === TAB || (r.accepted && r.accepted.tabId === TAB);
     })[0];
-    if (!act) {
-      if (routeLine && mode === 'driver') { map.removeLayer(routeLine); routeLine = null; }
-      return;
-    }
-    if (routeLine) map.removeLayer(routeLine);
-    routeLine = L.polyline([[act.from.lat, act.from.lng], [act.to.lat, act.to.lng]], {
+    if (!act) return;
+    tripLine = L.polyline([[act.from.lat, act.from.lng], [act.to.lat, act.to.lng]], {
       color: '#22c55e', weight: 4, opacity: 0.9
     }).addTo(map);
-    L.marker([act.to.lat, act.to.lng], { icon: iconDest, interactive: false }).addTo(layerDest);
   }
 
   /* --------------------------- راكب --------------------------- */
@@ -551,133 +650,162 @@
     var req = myRequest();
     var h = '';
 
-    if (!req && dest) {
-      var dd = myLoc ? dist(myLoc, dest) : 0;
+    if (req) {
+      if (req.status === 'pending' && !isLive(req)) req.status = 'expired';
+      if (req.status === 'pending') {
+        var offers = Object.keys(req.offers).map(function (k) { return { id: k, o: req.offers[k] }; })
+          .sort(function (a, b) { return a.o.ts - b.o.ts; });
+        h += '<div class="card">' +
+          '<div class="row"><span class="pill wait"><span class="spin"></span> بندور على سواق</span>' +
+          '<span style="margin-inline-start:auto;font-size:11.5px;color:#96a3b3">' +
+          'باقي ' + mins(TTL - (Date.now() - req.ts)) + ' د · ' + km(req.km) + '</span></div>' +
+          '<div class="divider"></div>' +
+          routeRows(req.from.label, req.to.label) +
+          '</div>';
+
+        h += '<p class="lbl">عروض السواقين (' + offers.length + ')</p>';
+        if (!offers.length) {
+          h += '<div class="empty">لسه مفيش عروض. لو حابب تجرب بسرعة: بدّل لـ<b>سواق</b> واقبل الطلب بنفسك.</div>';
+        } else {
+          h += '<div class="card tight">' + offers.map(function (x) {
+            return '<div class="offer"><div class="who"><b>' + esc(x.o.name) + '</b>' +
+              '<span>' + (x.o.price > req.suggested ? 'أعلى من المقترح بـ' + egp(x.o.price - req.suggested) : 'زي المقترح') + '</span></div>' +
+              '<div class="amt">' + egp(x.o.price) + '</div>' +
+              '<button class="btn pri sm" data-act="accept" data-id="' + req.id + '" data-drv="' + esc(x.id) + '">اقبل</button>' +
+              '</div>';
+          }).join('') + '</div>';
+        }
+        h += '<button class="btn ghost wide" data-act="cancel" data-id="' + req.id + '">إلغاء الطلب</button>';
+        return h;
+      }
+
+      if (req.status === 'expired') {
+        h += '<div class="card"><div class="row"><span class="pill bad">انتهت صلاحية الطلب</span>' +
+          '<span style="margin-inline-start:auto;font-size:11.5px;color:#96a3b3">' + km(req.km) + '</span></div>' +
+          '<div class="divider"></div>' +
+          routeRows(req.from.label, req.to.label) +
+          '<div class="muted" style="margin-top:8px">الطلب بيسقط بعد 10 دقايق لو محدش رد.</div></div>' +
+          '<button class="btn pri wide" data-act="again">اطلب تاني</button>';
+        return h;
+      }
+
+      // متفق عليه
+      var ac = req.accepted;
       h += '<div class="card">' +
-        '<div class="route">' +
-        '<div class="dotcol"><div class="dot"></div><div class="dash"></div><div class="sq"></div></div>' +
-        '<div class="txt">' +
-        '<div>' + esc(locState === 'fallback' ? 'وسط السويس (تقريبي)' : 'موقعك الحالي') + '</div>' +
-        '<div style="color:#96a3b3;margin-top:9px">' + esc(destLabel) + '</div>' +
-        '</div></div>' +
+        '<div class="row"><span class="pill live">✓ تم الاتفاق</span>' +
+        '<span style="margin-inline-start:auto;font-size:11.5px;color:#96a3b3">' + km(req.km) + '</span></div>' +
         '<div class="divider"></div>' +
-        '<div class="row"><div><div class="muted">المسافة على الخريطة</div><div class="big">' + km(dd) + '</div></div>' +
+        '<div class="row"><div><div class="muted">السواق</div><div class="big">' + esc(ac ? ac.name : '') + '</div></div>' +
+        '<div style="margin-inline-start:auto;text-align:left"><div class="muted">السعر</div><div class="price">' + egp(ac ? ac.price : 0) + '</div></div></div>' +
+        '<div class="divider"></div>' +
+        routeRows(req.from.label, req.to.label) +
+        '</div>' +
+        '<button class="btn ghost wide" data-act="cancel" data-id="' + req.id + '">إلغاء المشوار</button>';
+      return h;
+    }
+
+    /* ------- مفيش طلب: شاشة اختيار المسار ------- */
+    if (!hintClosed) {
+      h += '<div class="notice"><p>جرّب الاتنين: اطلب مشوار من هنا، وبعدين بدّل لـ<b>سواق</b> واقبله. ' +
+           'أو افتح نفس الرابط في تاب تاني وخلي التاني سواق.</p>' +
+           '<button class="x" data-act="hint-x">✕</button></div>';
+    }
+
+    h += '<div class="row" style="margin-bottom:8px">' +
+      '<span class="pill ' + (locState === 'ok' ? 'live' : locState === 'fallback' ? 'bad' : 'wait') + '">' +
+      (locState === 'ok' ? 'موقعك اتحدد' : locState === 'fallback' ? 'موقع تقريبي' : 'بيحدد موقعك…') + '</span>' +
+      (locState === 'fallback' ? '<button class="btn sm ghost" data-act="locate">جرّب تاني</button>' : '') +
+      '</div>';
+
+    if (locState === 'fallback') {
+      h += '<div class="muted" style="margin:-2px 0 8px">مقدرناش نجيب الـGPS. اسمح للموقع من إعدادات المتصفح، أو حدد مكان الركوب بنفسك من الخريطة.</div>';
+    }
+
+    var pk = pickupPoint();
+    h += '<div class="card" style="padding:6px">' +
+      '<button class="fld ' + (activeField === 'pickup' ? 'on' : '') + '" data-act="field" data-f="pickup">' +
+      '<span class="mark"><span class="dot"></span></span>' +
+      '<span class="ftxt"><b>مكان الركوب</b>' +
+      '<i class="' + (pickup ? '' : 'empty') + '">' + esc(pickup ? pickup.label : (pk ? pk.label + ' · من الـGPS' : 'حدده من الخريطة')) + '</i></span>' +
+      '</button>' +
+      '<button class="fld ' + (activeField === 'drop' ? 'on' : '') + '" data-act="field" data-f="drop">' +
+      '<span class="mark"><span class="sq"></span></span>' +
+      '<span class="ftxt"><b>مكان الوصول</b>' +
+      '<i class="' + (drop ? '' : 'empty') + '">' + esc(drop ? drop.label : 'اكتبه في البحث أو دوس على الخريطة') + '</i></span>' +
+      '</button>' +
+      '</div>';
+
+    h += '<div class="muted" style="margin:-3px 0 8px;font-size:11.5px">' +
+      'بتحدد دلوقتي: <b style="color:#eef2f7">' + (activeField === 'pickup' ? 'مكان الركوب' : 'مكان الوصول') + '</b> — دوس على الخريطة أو استخدم البحث.' +
+      (pickup ? ' <button class="btn sm ghost" data-act="use-gps" style="margin-inline-start:6px">رجّع مكاني</button>' : '') +
+      '</div>';
+
+    h += '<div class="searchwrap">' +
+      '<input id="q" type="text" placeholder="' + (activeField === 'pickup' ? 'اكتب مكان الركوب…' : 'اكتب مكان الوصول… (مثلًا: الأربعين)') + '" autocomplete="off" value="' + esc(search.q) + '">' +
+      '<button class="btn" data-act="search">بحث</button>' +
+      '</div>' +
+      '<div class="chips">' +
+      ['الأربعين', 'محطة سكة حديد السويس', 'كورنيش السويس', 'جامعة السويس', 'الأدبية'].map(function (c) {
+        return '<button class="chip" data-act="chip" data-q="' + esc(c) + '">' + esc(c) + '</button>';
+      }).join('') +
+      '</div>';
+
+    if (search.busy) {
+      h += '<div class="results"><div class="empty"><span class="spin"></span> بندور…</div></div>';
+    } else if (search.items.length) {
+      h += '<div class="results">' + search.items.map(function (r, i) {
+        return '<button data-act="pick" data-i="' + i + '">' + esc(r.name) +
+          '<small>' + esc(r.sub) + '</small></button>';
+      }).join('') + '</div>';
+    } else if (search.note) {
+      h += '<div class="results"><div class="empty">' + esc(search.note) + '</div></div>';
+    }
+
+    if (pk && drop) {
+      var d = dist(pk, drop);
+      h += '<div class="divider"></div>' +
+        '<div class="row"><div><div class="muted">المسافة على الخريطة</div><div class="big">' + km(d) + '</div></div>' +
         '<div style="margin-inline-start:auto;text-align:left"><div class="muted">السعر المقترح</div>' +
-        '<div class="price">' + egp(suggestPrice(dd)) + '</div></div></div>' +
-        '<div class="muted" style="margin-top:6px">السواق هو اللي يحدد السعر في الآخر، وإنت توافق أو لأ.</div>' +
-        '</div>' +
-        '<div class="row">' +
-        '<button class="btn pri" style="flex:1" data-act="order"' + (myLoc ? '' : ' disabled') + '>اطلب المشوار</button>' +
-        '<button class="btn ghost" data-act="clear-dest">غيّر المكان</button>' +
-        '</div>';
-      return h;
+        '<div class="price">' + egp(suggestPrice(d)) + '</div></div></div>' +
+        '<div class="muted" style="margin:6px 0 9px">السواق هو اللي يحدد السعر في الآخر، وإنت توافق أو لأ.</div>' +
+        '<button class="btn pri wide" data-act="order">اطلب المشوار</button>';
     }
-
-    if (!req) {
-      // اختيار الوجهة
-      if (!hintClosed) {
-        h += '<div class="notice"><p>جرّب الاتنين: اطلب مشوار من هنا، وبعدين بدّل لـ<b>سواق</b> واقبله. ' +
-             'أو افتح نفس الرابط في تاب تاني وخلي التاني سواق.</p>' +
-             '<button class="x" data-act="hint-x">✕</button></div>';
-      }
-      h += '<div class="row" style="margin-bottom:8px">' +
-        '<span class="pill ' + (locState === 'ok' ? 'live' : locState === 'fallback' ? 'bad' : 'wait') + '">' +
-        (locState === 'ok' ? 'موقعك اتحدد' : locState === 'fallback' ? 'موقع تقريبي' : 'بيحدد موقعك…') + '</span>' +
-        (locState === 'fallback' ? '<button class="btn sm ghost" data-act="locate">جرّب تاني</button>' : '') +
-        '</div>';
-
-      if (locState === 'fallback') {
-        h += '<div class="muted" style="margin:-2px 0 8px">مقدرناش نجيب الـGPS. اسمح للموقع من إعدادات المتصفح، أو كمّل بالموقع التقريبي (وسط السويس).</div>';
-      }
-
-      h += '<p class="lbl">رايح فين؟</p>' +
-        '<div class="searchwrap">' +
-        '<input id="q" type="text" placeholder="اكتب اسم مكان… (مثلًا: الأربعين)" autocomplete="off">' +
-        '<button class="btn" data-act="search">بحث</button>' +
-        '</div>' +
-        '<div class="chips">' +
-        ['الأربعين', 'محطة سكة حديد السويس', 'كورنيش السويس', 'جامعة السويس', 'الأدبية'].map(function (c) {
-          return '<button class="chip" data-act="chip" data-q="' + esc(c) + '">' + esc(c) + '</button>';
-        }).join('') +
-        '</div>' +
-        '<div class="muted" style="margin-top:6px">أو دوس على أي مكان على الخريطة.</div>' +
-        '<div id="results"></div>';
-
-      return h;
-    }
-
-    if (req.status === 'pending') {
-      var offers = Object.keys(req.offers).map(function (k) { return { id: k, o: req.offers[k] }; })
-        .sort(function (a, b) { return a.o.ts - b.o.ts; });
-      h += '<div class="card">' +
-        '<div class="row"><span class="pill wait"><span class="spin"></span> بندور على سواق</span>' +
-        '<span style="margin-inline-start:auto;font-size:11.5px;color:#96a3b3">' + km(req.km) + ' · مقترح ' + egp(req.suggested) + '</span></div>' +
-        '<div class="divider"></div>' +
-        '<div class="route">' +
-        '<div class="dotcol"><div class="dot"></div><div class="dash"></div><div class="sq"></div></div>' +
-        '<div class="txt"><div>' + esc(req.from.label) + '</div>' +
-        '<div style="color:#96a3b3;margin-top:9px">' + esc(req.to.label) + '</div></div>' +
-        '</div></div>';
-
-      h += '<p class="lbl">عروض السواقين (' + offers.length + ')</p>';
-      if (!offers.length) {
-        h += '<div class="empty">لسه مفيش عروض. لو حابب تجرب بسرعة: بدّل لـ<b>سواق</b> واقبل الطلب بنفسك.</div>';
-      } else {
-        h += '<div class="card tight">' + offers.map(function (x) {
-          return '<div class="offer"><div class="who"><b>' + esc(x.o.name) + '</b>' +
-            '<span>' + (x.o.price > req.suggested ? 'أعلى من المقترح بـ' + egp(x.o.price - req.suggested) : 'زي المقترح') + '</span></div>' +
-            '<div class="amt">' + egp(x.o.price) + '</div>' +
-            '<button class="btn pri sm" data-act="accept" data-id="' + req.id + '" data-drv="' + esc(x.id) + '">اقبل</button>' +
-            '</div>';
-        }).join('') + '</div>';
-      }
-      h += '<button class="btn ghost wide" data-act="cancel" data-id="' + req.id + '">إلغاء الطلب</button>';
-      return h;
-    }
-
-    // متفق عليه
-    var a = req.accepted;
-    h += '<div class="card">' +
-      '<div class="row"><span class="pill live">✓ تم الاتفاق</span>' +
-      '<span style="margin-inline-start:auto;font-size:11.5px;color:#96a3b3">' + km(req.km) + '</span></div>' +
-      '<div class="divider"></div>' +
-      '<div class="row"><div><div class="muted">السواق</div><div class="big">' + esc(a ? a.name : '') + '</div></div>' +
-      '<div style="margin-inline-start:auto;text-align:left"><div class="muted">السعر</div><div class="price">' + egp(a ? a.price : 0) + '</div></div></div>' +
-      '<div class="divider"></div>' +
-      '<div class="route">' +
-      '<div class="dotcol"><div class="dot"></div><div class="dash"></div><div class="sq"></div></div>' +
-      '<div class="txt"><div>' + esc(req.from.label) + '</div>' +
-      '<div style="color:#96a3b3;margin-top:9px">' + esc(req.to.label) + '</div></div>' +
-      '</div></div>' +
-      '<button class="btn ghost wide" data-act="cancel" data-id="' + req.id + '">إلغاء المشوار</button>';
     return h;
+  }
+
+  function routeRows(fromLabel, toLabel) {
+    return '<div class="route">' +
+      '<div class="dotcol"><div class="dot"></div><div class="dash"></div><div class="sq"></div></div>' +
+      '<div class="txt"><div>' + esc(fromLabel) + '</div>' +
+      '<div style="color:#96a3b3;margin-top:9px">' + esc(toLabel) + '</div></div></div>';
   }
 
   /* --------------------------- سواق --------------------------- */
   function driverHTML() {
     var h = '';
     var reqs = pendingReqs();
-    var mine = acceptedReqs().filter(function (r) { return r.accepted && r.accepted.tabId === TAB; })[0];
+    var mine = myTripAsDriver();
 
     h += '<div class="row" style="margin-bottom:9px">' +
       '<div style="flex:1"><p class="lbl">اسمك للسواق</p>' +
       '<input id="dname" type="text" value="' + esc(driverName) + '"></div>' +
-      '<span class="pill ' + (reqs.length ? 'wait' : '') + '" style="align-self:flex-end;margin-bottom:9px">' +
-      (reqs.length ? reqs.length + ' طلب' : 'مستني طلبات') + '</span></div>';
+      '<span class="pill ' + (reqs.length && !mine ? 'wait' : '') + '" style="align-self:flex-end;margin-bottom:9px">' +
+      (mine ? 'مشغول' : reqs.length ? reqs.length + ' طلب' : 'مستني طلبات') + '</span></div>';
 
     if (mine) {
       h += '<div class="card"><div class="row"><span class="pill live">✓ مشوار متفق عليه</span>' +
         '<span style="margin-inline-start:auto" class="price">' + egp(mine.accepted.price) + '</span></div>' +
         '<div class="divider"></div>' +
-        '<div class="route"><div class="dotcol"><div class="dot"></div><div class="dash"></div><div class="sq"></div></div>' +
-        '<div class="txt"><div>' + esc(mine.from.label) + '</div>' +
-        '<div style="color:#96a3b3;margin-top:9px">' + esc(mine.to.label) + '</div></div></div>' +
+        routeRows(mine.from.label, mine.to.label) +
         '<div class="divider"></div>' +
-        '<button class="btn pri wide" data-act="finish" data-id="' + mine.id + '">خلصت المشوار</button></div>';
+        '<button class="btn pri wide" data-act="finish" data-id="' + mine.id + '">خلصت المشوار</button></div>' +
+        '<div class="empty">عندك مشوار شغال — مش هتقدر تاخد طلب تاني غير لما تخلصه.</div>';
+      return h;
     }
 
     if (!reqs.length) {
-      h += '<div class="empty">مفيش طلبات دلوقتي.<br>بدّل لوضع <b>راكب</b> واطلب مشوار، أو افتح تاب تاني وخليه راكب.</div>';
+      h += '<div class="empty">مفيش طلبات دلوقتي.<br>بدّل لوضع <b>راكب</b> واطلب مشوار، أو افتح تاب تاني وخليه راكب.<br>' +
+        'الطلب بيسقط لوحده بعد 10 دقايق.</div>';
       return h;
     }
 
@@ -688,11 +816,9 @@
         '<div class="row" style="margin-bottom:7px">' +
         '<span class="pill wait">طلب جديد</span>' +
         '<span style="margin-inline-start:auto;font-size:11.5px;color:#96a3b3">' +
-        (fromMe != null && fromMe > 0.1 ? 'يبعد عنك ' + km(fromMe) + ' · ' : '') + km(r.km) + '</span></div>' +
-        '<div class="route">' +
-        '<div class="dotcol"><div class="dot"></div><div class="dash"></div><div class="sq"></div></div>' +
-        '<div class="txt"><div>' + esc(r.from.label) + '</div>' +
-        '<div style="color:#96a3b3;margin-top:9px">' + esc(r.to.label) + '</div></div></div>' +
+        (fromMe != null && fromMe > 0.1 ? 'يبعد عنك ' + km(fromMe) + ' · ' : '') +
+        'باقي ' + mins(TTL - (Date.now() - r.ts)) + ' د</span></div>' +
+        routeRows(r.from.label, r.to.label) +
         '<div class="divider"></div>' +
         '<div class="row"><div class="muted">السعر المقترح</div>' +
         '<div class="price" style="margin-inline-start:auto">' + egp(r.suggested) + '</div></div>';
@@ -726,37 +852,58 @@
 
     if (act === 'hint-x') { hintClosed = true; localStorage.setItem('wasila_hint', '1'); render(); return; }
     if (act === 'locate') { locate(); return; }
+    if (act === 'field') {
+      activeField = t.getAttribute('data-f');
+      search.items = []; search.note = ''; search.q = '';
+      render();
+      var qi = $('#q'); if (qi) qi.focus();
+      return;
+    }
+    if (act === 'use-gps') { resetPickup(); return; }
     if (act === 'search') {
       var qv = ($('#q') || {}).value || '';
-      if (qv.trim()) search(qv); else renderResults('<div class="empty">اكتب اسم مكان الأول.</div>');
+      doSearch(qv);
       return;
     }
     if (act === 'chip') {
       var qq = t.getAttribute('data-q');
-      var inp = $('#q'); if (inp) inp.value = qq;
-      search(qq);
+      doSearch(qq);
       return;
     }
     if (act === 'pick') {
-      var res = (window.__results || [])[Number(t.getAttribute('data-i'))];
-      if (res) {
-        setDest({ lat: parseFloat(res.lat), lng: parseFloat(res.lon), label: (res.name || res.display_name.split(',')[0]) });
-        renderResults('');
-        var ii = $('#q'); if (ii) ii.value = '';
+      var item = search.items[Number(t.getAttribute('data-i'))];
+      if (item) {
+        setPoint(activeField, { lat: item.lat, lng: item.lng, label: item.name }, false);
+        search.items = []; search.note = ''; search.q = '';
+        render();
       }
       return;
     }
-    if (act === 'clear-dest') { clearDest(); return; }
+    if (act === 'clear-drop') { clearDrop(); return; }
     if (act === 'order') { createRequest(); return; }
+    if (act === 'again') {
+      var old = myRequest();
+      if (old) old.status = 'cancelled';
+      persist();
+      render();
+      return;
+    }
     if (act === 'cancel') { cancelRequest(t.getAttribute('data-id')); return; }
     if (act === 'accept') { acceptOffer(t.getAttribute('data-id'), t.getAttribute('data-drv')); return; }
-    if (act === 'take') { sendOffer(t.getAttribute('data-id'), state.reqs[t.getAttribute('data-id')].suggested); return; }
-    if (act === 'counter') {
+    if (act === 'take') {
       var id = t.getAttribute('data-id');
-      var inp2 = $('#p-' + id);
-      var v = inp2 ? parseInt(inp2.value, 10) : NaN;
-      if (!v || v < 5) { if (inp2) { inp2.value = ''; inp2.placeholder = 'اكتب سعر صحيح'; } return; }
-      sendOffer(id, v);
+      if (state.reqs[id]) sendOffer(id, state.reqs[id].suggested);
+      return;
+    }
+    if (act === 'counter') {
+      var cid = t.getAttribute('data-id');
+      var inp = $('#p-' + cid);
+      var v = inp ? parseInt(inp.value, 10) : NaN;
+      if (!v || v < 5) {
+        if (inp) { inp.value = ''; inp.placeholder = 'اكتب سعر صحيح'; fieldCache['p-' + cid] = ''; }
+        return;
+      }
+      sendOffer(cid, v);
       return;
     }
     if (act === 'finish') { finishTrip(t.getAttribute('data-id')); return; }
@@ -764,15 +911,18 @@
 
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Enter' && e.target && e.target.id === 'q') {
-      var q = e.target.value;
-      if (q.trim()) search(q);
+      doSearch(e.target.value);
     }
   });
 
   document.addEventListener('input', function (e) {
+    if (e.target && e.target.id) fieldCache[e.target.id] = e.target.value;
     if (e.target && e.target.id === 'dname') {
       driverName = e.target.value.trim() || 'سواق';
       sessionStorage.setItem('wasila_driver_name', driverName);
+    }
+    if (e.target && e.target.id === 'q') {
+      search.q = e.target.value;
     }
   });
 
@@ -783,8 +933,7 @@
     [].forEach.call(this.querySelectorAll('button'), function (x) {
       x.classList.toggle('on', x === b);
     });
-    if (mode === 'rider') { drawCars(); drawRoute(); }
-    else { layerDest.clearLayers(); }
+    if (mode === 'rider') drawCars(); else clearDraft();
     render();
   });
 
@@ -792,8 +941,10 @@
    *  البدء
    * ------------------------------------------------------------------ */
   drawMe();
+  sweep();          // يشيل أي طلب قديم عدى عليه 10 دقايق
   render();
   locate();
+  setInterval(sweep, 10000);
 })();
 </script>
 </body>
