@@ -1,0 +1,800 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<meta name="description" content="وسيلة - نموذج تجريبي لتطبيق طلب تاكسي في السويس">
+<title>وسيلة · تجربة أولى</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#0f1115; --panel:#151a21; --panel2:#1c232c; --line:#2a323d;
+    --txt:#eef2f7; --dim:#96a3b3; --acc:#ffc629; --ok:#22c55e; --bad:#ef4444; --blue:#3b82f6;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+  html,body{height:100%;margin:0}
+  body{
+    font-family:'Cairo',system-ui,-apple-system,'Segoe UI',sans-serif;
+    background:var(--bg); color:var(--txt); overflow:hidden;
+    -webkit-text-size-adjust:100%;
+  }
+  #map{position:absolute;inset:0;z-index:0;background:#dde5ec}
+  .leaflet-control-attribution{font-size:9px;background:#ffffffb0}
+  .leaflet-top.leaflet-right{margin-top:66px}
+  .leaflet-control-zoom a{width:32px;height:32px;line-height:30px;font-size:18px}
+
+  /* ---------- top bar ---------- */
+  .topbar{
+    position:absolute;top:0;left:0;right:0;z-index:700;
+    display:flex;align-items:center;gap:10px;
+    padding:calc(env(safe-area-inset-top) + 10px) 12px 12px;
+    background:linear-gradient(180deg,rgba(15,17,21,.96) 0%,rgba(15,17,21,.72) 62%,rgba(15,17,21,0) 100%);
+  }
+  .brand{display:flex;flex-direction:column;line-height:1.15}
+  .brand b{font-size:19px;font-weight:700;letter-spacing:.2px}
+  .brand span{font-size:10.5px;color:var(--dim)}
+  .seg{
+    margin-inline-start:auto;display:flex;padding:3px;border-radius:999px;
+    background:rgba(0,0,0,.55);border:1px solid var(--line);backdrop-filter:blur(8px);
+  }
+  .seg button{
+    font-family:inherit;font-size:13px;font-weight:600;color:var(--dim);
+    background:none;border:0;padding:7px 16px;border-radius:999px;cursor:pointer;transition:.15s;
+  }
+  .seg button.on{background:var(--acc);color:#151a21;font-weight:700}
+
+  /* ---------- sheet ---------- */
+  .sheet{
+    position:absolute;left:0;right:0;bottom:0;z-index:700;
+    background:var(--panel);border-top:1px solid var(--line);
+    border-radius:20px 20px 0 0;box-shadow:0 -14px 34px rgba(0,0,0,.5);
+    padding:8px 14px calc(14px + env(safe-area-inset-bottom));
+    max-height:58vh;overflow-y:auto;overscroll-behavior:contain;
+  }
+  .grab{width:38px;height:4px;border-radius:99px;background:#39424f;margin:2px auto 10px}
+  .row{display:flex;align-items:center;gap:8px}
+  .lbl{font-size:11px;color:var(--dim);margin:0 0 4px}
+  .card{background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:11px 12px;margin-bottom:9px}
+  .card.tight{padding:9px 11px}
+  .muted{color:var(--dim);font-size:12px;line-height:1.6}
+  .big{font-size:15px;font-weight:600}
+  .price{font-size:20px;font-weight:700;color:var(--acc)}
+  .searchwrap{position:relative;display:flex;gap:7px}
+  input[type=text],input[type=number]{
+    flex:1;min-width:0;font-family:inherit;font-size:14px;color:var(--txt);
+    background:#0c1016;border:1px solid var(--line);border-radius:12px;padding:11px 12px;outline:none;
+  }
+  input::placeholder{color:#63707f}
+  input:focus{border-color:#4a5666}
+  .btn{
+    font-family:inherit;font-size:14px;font-weight:600;border:0;border-radius:12px;
+    padding:11px 14px;cursor:pointer;background:var(--panel2);color:var(--txt);
+  }
+  .btn.pri{background:var(--acc);color:#151a21;font-weight:700}
+  .btn.ghost{background:transparent;border:1px solid var(--line);color:var(--dim)}
+  .btn.wide{width:100%}
+  .btn:disabled{opacity:.45;cursor:default}
+  .btn.sm{font-size:12.5px;padding:8px 11px;border-radius:10px}
+  .chips{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 2px}
+  .chip{
+    font-family:inherit;font-size:12px;color:#cfd8e3;background:#1b222b;border:1px solid var(--line);
+    border-radius:999px;padding:6px 11px;cursor:pointer;
+  }
+  .results{margin-top:6px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#0c1016}
+  .results button{
+    display:block;width:100%;text-align:right;font-family:inherit;font-size:13px;color:var(--txt);
+    background:none;border:0;border-bottom:1px solid #1d242d;padding:11px 12px;cursor:pointer;
+  }
+  .results button:last-child{border-bottom:0}
+  .results small{display:block;color:var(--dim);font-size:11px;margin-top:2px}
+  .route{display:flex;gap:9px;align-items:flex-start}
+  .dotcol{display:flex;flex-direction:column;align-items:center;padding-top:5px}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--blue)}
+  .dash{width:2px;height:26px;background:repeating-linear-gradient(180deg,#3b4757 0 3px,transparent 3px 6px);margin:3px 0}
+  .sq{width:9px;height:9px;border-radius:2px;background:var(--acc)}
+  .route .txt{flex:1;min-width:0}
+  .route .txt div{font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pill{
+    display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:600;
+    padding:4px 9px;border-radius:999px;background:#24303c;color:#cfd8e3;
+  }
+  .pill.live{background:rgba(34,197,94,.15);color:#5ee08a}
+  .pill.wait{background:rgba(255,198,41,.14);color:#ffd45e}
+  .pill.bad{background:rgba(239,68,68,.15);color:#ff8a8a}
+  .offer{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid #232b35}
+  .offer:first-of-type{border-top:0}
+  .offer .who{flex:1;min-width:0}
+  .offer .who b{display:block;font-size:13.5px}
+  .offer .who span{font-size:11px;color:var(--dim)}
+  .offer .amt{font-size:15px;font-weight:700;color:var(--acc);white-space:nowrap}
+  .notice{
+    display:flex;gap:9px;align-items:flex-start;background:#1a2230;border:1px solid #263445;
+    border-radius:13px;padding:10px 11px;margin-bottom:10px;
+  }
+  .notice p{margin:0;flex:1;min-width:0;font-size:12px;line-height:1.65;color:#c6d1de}
+  .notice .x{margin-inline-start:auto;background:none;border:0;color:var(--dim);font-size:16px;cursor:pointer;padding:0 2px}
+  .spin{width:12px;height:12px;border-radius:50%;border:2px solid #ffc62966;border-top-color:var(--acc);animation:sp .8s linear infinite;display:inline-block}
+  @keyframes sp{to{transform:rotate(360deg)}}
+  .foot{margin-top:8px;text-align:center;font-size:10.5px;color:#5f6b7a}
+  .divider{height:1px;background:var(--line);margin:11px 0}
+  .empty{text-align:center;padding:14px 6px;color:var(--dim);font-size:12.5px;line-height:1.7}
+
+  /* map pins */
+  .pin-me{width:16px;height:16px;border-radius:50%;background:var(--blue);border:3px solid #fff;box-shadow:0 0 0 6px rgba(59,130,246,.28),0 2px 6px rgba(0,0,0,.4)}
+  .pin-dest{width:14px;height:14px;border-radius:3px;background:var(--acc);border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.45)}
+  .pin-car{line-height:0;filter:drop-shadow(0 2px 3px rgba(0,0,0,.45))}
+  .pin-req{
+    width:30px;height:30px;border-radius:50% 50% 50% 6px;transform:rotate(45deg);
+    background:var(--acc);border:2px solid #fff;box-shadow:0 3px 8px rgba(0,0,0,.45);
+    display:flex;align-items:center;justify-content:center;font-size:14px;
+  }
+  .pin-req>span{transform:rotate(-45deg);line-height:0;display:flex}
+  .pin-lbl{
+    background:#151a21;color:#eef2f7;border:1px solid #2f3946;border-radius:8px;
+    padding:3px 7px;font-size:11px;font-weight:600;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.4);
+  }
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<header class="topbar">
+  <div class="brand">
+    <b>وسيلة</b>
+    <span>نموذج تجريبي · السويس</span>
+  </div>
+  <div class="seg" id="seg">
+    <button data-mode="rider" class="on">راكب</button>
+    <button data-mode="driver">سواق</button>
+  </div>
+</header>
+
+<div class="sheet" id="sheet">
+  <div class="grab"></div>
+  <div id="sheetBody"></div>
+  <div class="foot">نموذج مبدئي · البيانات على جهازك بس · الخرايط من OpenStreetMap</div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  /* ------------------------------------------------------------------ *
+   *  ثوابت ومساعدات
+   * ------------------------------------------------------------------ */
+  var SUEZ = [29.9668, 32.5498];
+  var LS_KEY = 'wasila_v1';
+  var TAB = sessionStorage.getItem('wasila_tab');
+  if (!TAB) {
+    TAB = 't' + Math.random().toString(36).slice(2, 8);
+    sessionStorage.setItem('wasila_tab', TAB);
+  }
+
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var esc = function (s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  };
+  var egp = function (n) { return Math.round(n) + ' جنيه'; };
+  var km = function (n) { return (Math.round(n * 10) / 10).toFixed(1) + ' كم'; };
+
+  function dist(a, b) {
+    var R = 6371, rad = Math.PI / 180;
+    var dLat = (b.lat - a.lat) * rad, dLng = (b.lng - a.lng) * rad;
+    var la1 = a.lat * rad, la2 = b.lat * rad;
+    var h = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.cos(la1) * Math.cos(la2) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+
+  // سعر مقترح: 10 جنيه أساسي + 6 جنيه للكيلو (المسافة على الخريطة × 1.3 للطرق)
+  function suggestPrice(d) {
+    var p = 10 + 6 * d * 1.3;
+    return Math.max(15, Math.round(p / 5) * 5);
+  }
+
+  /* ------------------------------------------------------------------ *
+   *  الحالة المشتركة بين التابات
+   * ------------------------------------------------------------------ */
+  var state = { reqs: {} };
+  try {
+    var raw = localStorage.getItem(LS_KEY);
+    if (raw) { var p = JSON.parse(raw); if (p && p.reqs) state = p; }
+  } catch (e) { /* أول مرة */ }
+
+  var bc = ('BroadcastChannel' in window) ? new BroadcastChannel('wasila_v1') : null;
+
+  function persist(broadcast) {
+    try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch (e) {}
+    if (broadcast !== false && bc) {
+      try { bc.postMessage(JSON.parse(JSON.stringify(state))); } catch (e) {}
+    }
+  }
+  if (bc) {
+    bc.onmessage = function (ev) {
+      if (ev && ev.data && ev.data.reqs) { state = ev.data; render(); }
+    };
+  }
+  window.addEventListener('storage', function (e) {
+    if (e.key === LS_KEY && e.newValue) {
+      try { var s = JSON.parse(e.newValue); if (s && s.reqs) { state = s; render(); } } catch (err) {}
+    }
+  });
+
+  /* ------------------------------------------------------------------ *
+   *  حالة محلية لكل تاب
+   * ------------------------------------------------------------------ */
+  var mode = 'rider';
+  var myLoc = null;          // {lat,lng}
+  var locState = 'waiting';  // waiting | ok | fallback
+  var dest = null;           // {lat,lng,label}
+  var destLabel = '';
+  var picking = false;       // الضغط على الخريطة يحدد الوجهة
+  var driverName = sessionStorage.getItem('wasila_driver_name') || ('سواق ' + Math.floor(10 + Math.random() * 89));
+  sessionStorage.setItem('wasila_driver_name', driverName);
+  var hintClosed = localStorage.getItem('wasila_hint') === '1';
+  var searchBusy = false;
+
+  /* ------------------------------------------------------------------ *
+   *  الخريطة
+   * ------------------------------------------------------------------ */
+  var map = L.map('map', { zoomControl: false, attributionControl: true }).setView(SUEZ, 14);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19, attribution: '&copy; OpenStreetMap'
+  }).addTo(map);
+
+  L.control.zoom({ position: 'topright' }).addTo(map);
+
+  var layerMe = L.layerGroup().addTo(map);
+  var layerDest = L.layerGroup().addTo(map);
+  var layerReqs = L.layerGroup().addTo(map);
+  var layerCars = L.layerGroup().addTo(map);
+  var routeLine = null;
+
+  var iconMe = L.divIcon({ className: '', html: '<div class="pin-me"></div>', iconSize: [16, 16], iconAnchor: [8, 8] });
+  var iconDest = L.divIcon({ className: '', html: '<div class="pin-dest"></div>', iconSize: [14, 14], iconAnchor: [7, 7] });
+  var SVG_PERSON = '<svg width="13" height="13" viewBox="0 0 24 24" fill="#151a21" aria-hidden="true">' +
+    '<circle cx="12" cy="7.5" r="4.2"/><path d="M3.6 21c0-4.6 3.8-7.4 8.4-7.4s8.4 2.8 8.4 7.4z"/></svg>';
+  var iconReq = L.divIcon({
+    className: '', html: '<div class="pin-req"><span>' + SVG_PERSON + '</span></div>',
+    iconSize: [30, 30], iconAnchor: [15, 28]
+  });
+
+  /* سواقين محاكاة عشان الخريطة متبقاش فاضية */
+  var cars = [];
+  (function seedCars() {
+    var names = ['أحمد', 'مصطفى', 'سيد', 'كريم', 'حسن'];
+    for (var i = 0; i < 5; i++) {
+      var ang = (i / 5) * Math.PI * 2;
+      cars.push({
+        name: names[i],
+        lat: SUEZ[0] + Math.cos(ang) * 0.011,
+        lng: SUEZ[1] + Math.sin(ang) * 0.013,
+        marker: null
+      });
+    }
+  })();
+
+  var SVG_CAR = '<svg width="21" height="21" viewBox="0 0 24 24" aria-hidden="true">' +
+    '<path d="M4.6 15.4h14.8l-1.3-4.9a2.1 2.1 0 0 0-2-1.6H7.9a2.1 2.1 0 0 0-2 1.6z" fill="#ffc629" stroke="#151a21" stroke-width="1.3" stroke-linejoin="round"/>' +
+    '<circle cx="7.6" cy="16.6" r="1.7" fill="#151a21"/><circle cx="16.4" cy="16.6" r="1.7" fill="#151a21"/>' +
+    '<path d="M9.6 11.4h4.8" stroke="#151a21" stroke-width="1.2"/></svg>';
+  var carIcon = L.divIcon({ className: '', html: '<div class="pin-car">' + SVG_CAR + '</div>', iconSize: [21, 21], iconAnchor: [10, 10] });
+
+  function drawCars() {
+    layerCars.clearLayers();
+    cars.forEach(function (c) {
+      L.marker([c.lat, c.lng], { icon: carIcon, interactive: false })
+        .addTo(layerCars)
+        .bindTooltip(c.name + ' · قريب', { direction: 'top', className: 'pin-lbl', offset: [0, -10] });
+    });
+  }
+  drawCars();
+
+  // حركة خفيفة للسواقين المحاكاة
+  setInterval(function () {
+    cars.forEach(function (c) {
+      c.lat += (Math.random() - 0.5) * 0.0009;
+      c.lng += (Math.random() - 0.5) * 0.0009;
+    });
+    if (mode === 'rider') drawCars();
+  }, 4000);
+
+  map.on('click', function (e) {
+    if (mode !== 'rider') return;
+    setDest({ lat: e.latlng.lat, lng: e.latlng.lng, label: 'موقع على الخريطة' });
+    picking = false;
+    reverseGeocode(dest);
+  });
+
+  /* ------------------------------------------------------------------ *
+   *  الموقع
+   * ------------------------------------------------------------------ */
+  function locate() {
+    if (!navigator.geolocation) { useFallback(); return; }
+    locState = 'waiting';
+    render();
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      myLoc = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+      locState = 'ok';
+      map.setView([myLoc.lat, myLoc.lng], 15);
+      drawMe();
+      render();
+    }, function () {
+      useFallback();
+    }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 });
+  }
+
+  function useFallback() {
+    myLoc = { lat: SUEZ[0], lng: SUEZ[1] };
+    locState = 'fallback';
+    drawMe();
+    render();
+  }
+
+  function drawMe() {
+    layerMe.clearLayers();
+    if (myLoc) L.marker([myLoc.lat, myLoc.lng], { icon: iconMe, interactive: false }).addTo(layerMe);
+  }
+
+  /* ------------------------------------------------------------------ *
+   *  الوجهة والبحث
+   * ------------------------------------------------------------------ */
+  function setDest(d) {
+    dest = d;
+    destLabel = d.label || 'موقع على الخريطة';
+    layerDest.clearLayers();
+    L.marker([d.lat, d.lng], { icon: iconDest, interactive: false }).addTo(layerDest);
+    drawRoute();
+    render();
+  }
+
+  function clearDest() {
+    dest = null; destLabel = '';
+    layerDest.clearLayers();
+    if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
+    render();
+  }
+
+  function drawRoute() {
+    if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
+    if (!myLoc || !dest) return;
+    routeLine = L.polyline([[myLoc.lat, myLoc.lng], [dest.lat, dest.lng]], {
+      color: '#ffc629', weight: 4, opacity: 0.9, dashArray: '7 8', lineCap: 'round'
+    }).addTo(map);
+    var sh = document.querySelector('.sheet');
+    var shH = sh ? sh.offsetHeight : 300;
+    map.fitBounds(routeLine.getBounds(), {
+      paddingTopLeft: [45, 95],
+      paddingBottomRight: [45, shH + 25]
+    });
+  }
+
+  function reverseGeocode(d) {
+    if (!d) return;
+    var url = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=' +
+      d.lat.toFixed(6) + '&lon=' + d.lng.toFixed(6) + '&accept-language=ar';
+    fetch(url, { headers: { 'Accept': 'application/json' } })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (j && j.display_name && dest && Math.abs(dest.lat - d.lat) < 1e-9) {
+          var parts = j.display_name.split(',').slice(0, 3).join('، ');
+          destLabel = parts;
+          if (dest) dest.label = parts;
+          render();
+        }
+      })
+      .catch(function () {});
+  }
+
+  function search(q) {
+    if (!q || q.trim().length < 2) return;
+    searchBusy = true;
+    renderResults('<div class="empty"><span class="spin"></span> بندور…</div>');
+    var base = 'https://nominatim.openstreetmap.org/search?format=jsonv2&accept-language=ar&limit=6&q=';
+    var box = '&viewbox=32.15,30.25,32.95,29.65&bounded=1';
+    fetch(base + encodeURIComponent(q) + box, { headers: { 'Accept': 'application/json' } })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (!j || !j.length) {
+          return fetch(base + encodeURIComponent(q + ' السويس'), { headers: { 'Accept': 'application/json' } })
+            .then(function (r) { return r.json(); });
+        }
+        return j;
+      })
+      .then(function (j) {
+        searchBusy = false;
+        if (!j || !j.length) { renderResults('<div class="empty">مفيش نتايج. جرّب اسم تاني أو دوس على الخريطة.</div>'); return; }
+        window.__results = j;
+        var html = j.map(function (r, i) {
+          var t = (r.name || r.display_name.split(',')[0]);
+          var sub = r.display_name.split(',').slice(1, 3).join('، ');
+          return '<button data-act="pick" data-i="' + i + '">' + esc(t) +
+            '<small>' + esc(sub) + '</small></button>';
+        }).join('');
+        renderResults('<div class="results">' + html + '</div>');
+      })
+      .catch(function () {
+        searchBusy = false;
+        renderResults('<div class="empty">مشكلة في البحث. جرّب تاني أو دوس على الخريطة.</div>');
+      });
+  }
+
+  function renderResults(html) {
+    var box = $('#results');
+    if (box) box.innerHTML = html;
+  }
+
+  /* ------------------------------------------------------------------ *
+   *  الطلبات
+   * ------------------------------------------------------------------ */
+  function myRequest() {
+    var list = Object.keys(state.reqs).map(function (k) { return state.reqs[k]; })
+      .filter(function (r) { return r.riderTab === TAB && r.status !== 'cancelled'; })
+      .sort(function (a, b) { return b.ts - a.ts; });
+    return list[0] || null;
+  }
+
+  function createRequest() {
+    if (!myLoc || !dest) return;
+    var d = dist(myLoc, dest);
+    var id = 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    state.reqs[id] = {
+      id: id, ts: Date.now(), riderTab: TAB,
+      from: { lat: myLoc.lat, lng: myLoc.lng, label: locState === 'fallback' ? 'وسط السويس (موقع تقريبي)' : 'موقعك الحالي' },
+      to: { lat: dest.lat, lng: dest.lng, label: destLabel || 'موقع على الخريطة' },
+      km: d, suggested: suggestPrice(d),
+      status: 'pending', offers: {}, accepted: null
+    };
+    persist();
+    render();
+
+    // عرض محاكاة بعد 9 ثواني لو مفيش سواق حقيقي رد
+    var rid = id;
+    setTimeout(function () {
+      var r = state.reqs[rid];
+      if (!r || r.status !== 'pending') return;
+      if (Object.keys(r.offers).length > 0) return;
+      r.offers['sim'] = { price: r.suggested + 10, name: 'مصطفى (محاكاة)', ts: Date.now(), sim: true };
+      persist();
+      render();
+    }, 9000);
+  }
+
+  function cancelRequest(id) {
+    if (!state.reqs[id]) return;
+    state.reqs[id].status = 'cancelled';
+    persist();
+    render();
+  }
+
+  function sendOffer(id, price) {
+    var r = state.reqs[id];
+    if (!r || r.status !== 'pending') return;
+    r.offers[TAB] = { price: Math.round(price), name: driverName, ts: Date.now() };
+    persist();
+    render();
+  }
+
+  function acceptOffer(id, driverTab) {
+    var r = state.reqs[id];
+    if (!r || !r.offers[driverTab]) return;
+    var o = r.offers[driverTab];
+    r.accepted = { tabId: driverTab, price: o.price, name: o.name };
+    r.status = 'accepted';
+    persist();
+    render();
+  }
+
+  function finishTrip(id) {
+    if (!state.reqs[id]) return;
+    state.reqs[id].status = 'cancelled';
+    persist();
+    render();
+  }
+
+  /* ------------------------------------------------------------------ *
+   *  الرسم
+   * ------------------------------------------------------------------ */
+  function render() {
+    drawMe();
+    drawRequestPins();
+    drawTripLine();
+    var body = $('#sheetBody');
+    if (!body) return;
+    body.innerHTML = (mode === 'rider') ? riderHTML() : driverHTML();
+  }
+
+  function pendingReqs() {
+    return Object.keys(state.reqs).map(function (k) { return state.reqs[k]; })
+      .filter(function (r) { return r.status === 'pending'; })
+      .sort(function (a, b) { return b.ts - a.ts; });
+  }
+
+  function acceptedReqs() {
+    return Object.keys(state.reqs).map(function (k) { return state.reqs[k]; })
+      .filter(function (r) { return r.status === 'accepted'; })
+      .sort(function (a, b) { return b.ts - a.ts; });
+  }
+
+  function drawRequestPins() {
+    layerReqs.clearLayers();
+    pendingReqs().forEach(function (r) {
+      L.marker([r.from.lat, r.from.lng], { icon: iconReq })
+        .addTo(layerReqs)
+        .bindTooltip('طلب من هنا · ' + egp(r.suggested), { direction: 'top', className: 'pin-lbl', offset: [0, -26] });
+    });
+  }
+
+  function drawTripLine() {
+    var act = acceptedReqs().filter(function (r) {
+      return r.riderTab === TAB || (r.accepted && r.accepted.tabId === TAB);
+    })[0];
+    if (!act) {
+      if (routeLine && mode === 'driver') { map.removeLayer(routeLine); routeLine = null; }
+      return;
+    }
+    if (routeLine) map.removeLayer(routeLine);
+    routeLine = L.polyline([[act.from.lat, act.from.lng], [act.to.lat, act.to.lng]], {
+      color: '#22c55e', weight: 4, opacity: 0.9
+    }).addTo(map);
+    L.marker([act.to.lat, act.to.lng], { icon: iconDest, interactive: false }).addTo(layerDest);
+  }
+
+  /* --------------------------- راكب --------------------------- */
+  function riderHTML() {
+    var req = myRequest();
+    var h = '';
+
+    if (!req && dest) {
+      var dd = myLoc ? dist(myLoc, dest) : 0;
+      h += '<div class="card">' +
+        '<div class="route">' +
+        '<div class="dotcol"><div class="dot"></div><div class="dash"></div><div class="sq"></div></div>' +
+        '<div class="txt">' +
+        '<div>' + esc(locState === 'fallback' ? 'وسط السويس (تقريبي)' : 'موقعك الحالي') + '</div>' +
+        '<div style="color:#96a3b3;margin-top:9px">' + esc(destLabel) + '</div>' +
+        '</div></div>' +
+        '<div class="divider"></div>' +
+        '<div class="row"><div><div class="muted">المسافة على الخريطة</div><div class="big">' + km(dd) + '</div></div>' +
+        '<div style="margin-inline-start:auto;text-align:left"><div class="muted">السعر المقترح</div>' +
+        '<div class="price">' + egp(suggestPrice(dd)) + '</div></div></div>' +
+        '<div class="muted" style="margin-top:6px">السواق هو اللي يحدد السعر في الآخر، وإنت توافق أو لأ.</div>' +
+        '</div>' +
+        '<div class="row">' +
+        '<button class="btn pri" style="flex:1" data-act="order"' + (myLoc ? '' : ' disabled') + '>اطلب المشوار</button>' +
+        '<button class="btn ghost" data-act="clear-dest">غيّر المكان</button>' +
+        '</div>';
+      return h;
+    }
+
+    if (!req) {
+      // اختيار الوجهة
+      if (!hintClosed) {
+        h += '<div class="notice"><p>جرّب الاتنين: اطلب مشوار من هنا، وبعدين بدّل لـ<b>سواق</b> واقبله. ' +
+             'أو افتح نفس الرابط في تاب تاني وخلي التاني سواق.</p>' +
+             '<button class="x" data-act="hint-x">✕</button></div>';
+      }
+      h += '<div class="row" style="margin-bottom:8px">' +
+        '<span class="pill ' + (locState === 'ok' ? 'live' : locState === 'fallback' ? 'bad' : 'wait') + '">' +
+        (locState === 'ok' ? 'موقعك اتحدد' : locState === 'fallback' ? 'موقع تقريبي' : 'بيحدد موقعك…') + '</span>' +
+        (locState === 'fallback' ? '<button class="btn sm ghost" data-act="locate">جرّب تاني</button>' : '') +
+        '</div>';
+
+      if (locState === 'fallback') {
+        h += '<div class="muted" style="margin:-2px 0 8px">مقدرناش نجيب الـGPS. اسمح للموقع من إعدادات المتصفح، أو كمّل بالموقع التقريبي (وسط السويس).</div>';
+      }
+
+      h += '<p class="lbl">رايح فين؟</p>' +
+        '<div class="searchwrap">' +
+        '<input id="q" type="text" placeholder="اكتب اسم مكان… (مثلًا: الأربعين)" autocomplete="off">' +
+        '<button class="btn" data-act="search">بحث</button>' +
+        '</div>' +
+        '<div class="chips">' +
+        ['الأربعين', 'محطة سكة حديد السويس', 'كورنيش السويس', 'جامعة السويس', 'الأدبية'].map(function (c) {
+          return '<button class="chip" data-act="chip" data-q="' + esc(c) + '">' + esc(c) + '</button>';
+        }).join('') +
+        '</div>' +
+        '<div class="muted" style="margin-top:6px">أو دوس على أي مكان على الخريطة.</div>' +
+        '<div id="results"></div>';
+
+      return h;
+    }
+
+    if (req.status === 'pending') {
+      var offers = Object.keys(req.offers).map(function (k) { return { id: k, o: req.offers[k] }; })
+        .sort(function (a, b) { return a.o.ts - b.o.ts; });
+      h += '<div class="card">' +
+        '<div class="row"><span class="pill wait"><span class="spin"></span> بندور على سواق</span>' +
+        '<span style="margin-inline-start:auto;font-size:11.5px;color:#96a3b3">' + km(req.km) + ' · مقترح ' + egp(req.suggested) + '</span></div>' +
+        '<div class="divider"></div>' +
+        '<div class="route">' +
+        '<div class="dotcol"><div class="dot"></div><div class="dash"></div><div class="sq"></div></div>' +
+        '<div class="txt"><div>' + esc(req.from.label) + '</div>' +
+        '<div style="color:#96a3b3;margin-top:9px">' + esc(req.to.label) + '</div></div>' +
+        '</div></div>';
+
+      h += '<p class="lbl">عروض السواقين (' + offers.length + ')</p>';
+      if (!offers.length) {
+        h += '<div class="empty">لسه مفيش عروض. لو حابب تجرب بسرعة: بدّل لـ<b>سواق</b> واقبل الطلب بنفسك.</div>';
+      } else {
+        h += '<div class="card tight">' + offers.map(function (x) {
+          return '<div class="offer"><div class="who"><b>' + esc(x.o.name) + '</b>' +
+            '<span>' + (x.o.price > req.suggested ? 'أعلى من المقترح بـ' + egp(x.o.price - req.suggested) : 'زي المقترح') + '</span></div>' +
+            '<div class="amt">' + egp(x.o.price) + '</div>' +
+            '<button class="btn pri sm" data-act="accept" data-id="' + req.id + '" data-drv="' + esc(x.id) + '">اقبل</button>' +
+            '</div>';
+        }).join('') + '</div>';
+      }
+      h += '<button class="btn ghost wide" data-act="cancel" data-id="' + req.id + '">إلغاء الطلب</button>';
+      return h;
+    }
+
+    // متفق عليه
+    var a = req.accepted;
+    h += '<div class="card">' +
+      '<div class="row"><span class="pill live">✓ تم الاتفاق</span>' +
+      '<span style="margin-inline-start:auto;font-size:11.5px;color:#96a3b3">' + km(req.km) + '</span></div>' +
+      '<div class="divider"></div>' +
+      '<div class="row"><div><div class="muted">السواق</div><div class="big">' + esc(a ? a.name : '') + '</div></div>' +
+      '<div style="margin-inline-start:auto;text-align:left"><div class="muted">السعر</div><div class="price">' + egp(a ? a.price : 0) + '</div></div></div>' +
+      '<div class="divider"></div>' +
+      '<div class="route">' +
+      '<div class="dotcol"><div class="dot"></div><div class="dash"></div><div class="sq"></div></div>' +
+      '<div class="txt"><div>' + esc(req.from.label) + '</div>' +
+      '<div style="color:#96a3b3;margin-top:9px">' + esc(req.to.label) + '</div></div>' +
+      '</div></div>' +
+      '<button class="btn ghost wide" data-act="cancel" data-id="' + req.id + '">إلغاء المشوار</button>';
+    return h;
+  }
+
+  /* --------------------------- سواق --------------------------- */
+  function driverHTML() {
+    var h = '';
+    var reqs = pendingReqs();
+    var mine = acceptedReqs().filter(function (r) { return r.accepted && r.accepted.tabId === TAB; })[0];
+
+    h += '<div class="row" style="margin-bottom:9px">' +
+      '<div style="flex:1"><p class="lbl">اسمك للسواق</p>' +
+      '<input id="dname" type="text" value="' + esc(driverName) + '"></div>' +
+      '<span class="pill ' + (reqs.length ? 'wait' : '') + '" style="align-self:flex-end;margin-bottom:9px">' +
+      (reqs.length ? reqs.length + ' طلب' : 'مستني طلبات') + '</span></div>';
+
+    if (mine) {
+      h += '<div class="card"><div class="row"><span class="pill live">✓ مشوار متفق عليه</span>' +
+        '<span style="margin-inline-start:auto" class="price">' + egp(mine.accepted.price) + '</span></div>' +
+        '<div class="divider"></div>' +
+        '<div class="route"><div class="dotcol"><div class="dot"></div><div class="dash"></div><div class="sq"></div></div>' +
+        '<div class="txt"><div>' + esc(mine.from.label) + '</div>' +
+        '<div style="color:#96a3b3;margin-top:9px">' + esc(mine.to.label) + '</div></div></div>' +
+        '<div class="divider"></div>' +
+        '<button class="btn pri wide" data-act="finish" data-id="' + mine.id + '">خلصت المشوار</button></div>';
+    }
+
+    if (!reqs.length) {
+      h += '<div class="empty">مفيش طلبات دلوقتي.<br>بدّل لوضع <b>راكب</b> واطلب مشوار، أو افتح تاب تاني وخليه راكب.</div>';
+      return h;
+    }
+
+    reqs.forEach(function (r) {
+      var mineOffer = r.offers[TAB];
+      var fromMe = myLoc ? dist(myLoc, r.from) : null;
+      h += '<div class="card">' +
+        '<div class="row" style="margin-bottom:7px">' +
+        '<span class="pill wait">طلب جديد</span>' +
+        '<span style="margin-inline-start:auto;font-size:11.5px;color:#96a3b3">' +
+        (fromMe != null && fromMe > 0.1 ? 'يبعد عنك ' + km(fromMe) + ' · ' : '') + km(r.km) + '</span></div>' +
+        '<div class="route">' +
+        '<div class="dotcol"><div class="dot"></div><div class="dash"></div><div class="sq"></div></div>' +
+        '<div class="txt"><div>' + esc(r.from.label) + '</div>' +
+        '<div style="color:#96a3b3;margin-top:9px">' + esc(r.to.label) + '</div></div></div>' +
+        '<div class="divider"></div>' +
+        '<div class="row"><div class="muted">السعر المقترح</div>' +
+        '<div class="price" style="margin-inline-start:auto">' + egp(r.suggested) + '</div></div>';
+
+      if (mineOffer) {
+        h += '<div class="row" style="margin-top:9px">' +
+          '<span class="pill wait">عرضك: ' + egp(mineOffer.price) + ' · مستني رد العميل</span></div>';
+      } else {
+        h += '<div class="row" style="margin-top:9px">' +
+          '<button class="btn pri" style="flex:1" data-act="take" data-id="' + r.id + '">اقبل بـ' + egp(r.suggested) + '</button>' +
+          '</div>' +
+          '<div class="row" style="margin-top:7px">' +
+          '<input id="p-' + r.id + '" type="number" inputmode="numeric" placeholder="سعر تاني" style="flex:1">' +
+          '<button class="btn" data-act="counter" data-id="' + r.id + '">ابعت عرض</button>' +
+          '</div>';
+      }
+      h += '</div>';
+    });
+
+    h += '<div class="muted" style="text-align:center;margin-top:4px">العربيات اللي على الخريطة سواقين محاكاة عشان تتخيل الشكل بس.</div>';
+    return h;
+  }
+
+  /* ------------------------------------------------------------------ *
+   *  الأحداث
+   * ------------------------------------------------------------------ */
+  document.addEventListener('click', function (e) {
+    var t = e.target.closest('[data-act]');
+    if (!t) return;
+    var act = t.getAttribute('data-act');
+
+    if (act === 'hint-x') { hintClosed = true; localStorage.setItem('wasila_hint', '1'); render(); return; }
+    if (act === 'locate') { locate(); return; }
+    if (act === 'search') {
+      var qv = ($('#q') || {}).value || '';
+      if (qv.trim()) search(qv); else renderResults('<div class="empty">اكتب اسم مكان الأول.</div>');
+      return;
+    }
+    if (act === 'chip') {
+      var qq = t.getAttribute('data-q');
+      var inp = $('#q'); if (inp) inp.value = qq;
+      search(qq);
+      return;
+    }
+    if (act === 'pick') {
+      var res = (window.__results || [])[Number(t.getAttribute('data-i'))];
+      if (res) {
+        setDest({ lat: parseFloat(res.lat), lng: parseFloat(res.lon), label: (res.name || res.display_name.split(',')[0]) });
+        renderResults('');
+        var ii = $('#q'); if (ii) ii.value = '';
+      }
+      return;
+    }
+    if (act === 'clear-dest') { clearDest(); return; }
+    if (act === 'order') { createRequest(); return; }
+    if (act === 'cancel') { cancelRequest(t.getAttribute('data-id')); return; }
+    if (act === 'accept') { acceptOffer(t.getAttribute('data-id'), t.getAttribute('data-drv')); return; }
+    if (act === 'take') { sendOffer(t.getAttribute('data-id'), state.reqs[t.getAttribute('data-id')].suggested); return; }
+    if (act === 'counter') {
+      var id = t.getAttribute('data-id');
+      var inp2 = $('#p-' + id);
+      var v = inp2 ? parseInt(inp2.value, 10) : NaN;
+      if (!v || v < 5) { if (inp2) { inp2.value = ''; inp2.placeholder = 'اكتب سعر صحيح'; } return; }
+      sendOffer(id, v);
+      return;
+    }
+    if (act === 'finish') { finishTrip(t.getAttribute('data-id')); return; }
+  });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && e.target && e.target.id === 'q') {
+      var q = e.target.value;
+      if (q.trim()) search(q);
+    }
+  });
+
+  document.addEventListener('input', function (e) {
+    if (e.target && e.target.id === 'dname') {
+      driverName = e.target.value.trim() || 'سواق';
+      sessionStorage.setItem('wasila_driver_name', driverName);
+    }
+  });
+
+  $('#seg').addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-mode]');
+    if (!b) return;
+    mode = b.getAttribute('data-mode');
+    [].forEach.call(this.querySelectorAll('button'), function (x) {
+      x.classList.toggle('on', x === b);
+    });
+    if (mode === 'rider') { drawCars(); drawRoute(); }
+    else { layerDest.clearLayers(); }
+    render();
+  });
+
+  /* ------------------------------------------------------------------ *
+   *  البدء
+   * ------------------------------------------------------------------ */
+  drawMe();
+  render();
+  locate();
+})();
+</script>
+</body>
+</html>
